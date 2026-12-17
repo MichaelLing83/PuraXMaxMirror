@@ -15,6 +15,10 @@
     {
       "name": "screen_capture_reason",
       "value": "用于截取屏幕，把另一侧应用的画面显示在本侧并做图像增强"
+    },
+    {
+      "name": "camera_reason",
+      "value": "用于采集相机画面，并做灰度、对比度等图像增强后显示"
     }
   ]
 }

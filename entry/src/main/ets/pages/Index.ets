@@ -1,6 +1,7 @@
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { CameraCapture } from '../mirror/CameraCapture';
 import { FrameSink } from '../mirror/FrameSink';
 import { captureOtherPane, currentWindow, describeError, measureOtherPane } from '../mirror/MirrorCapture';
 import { defaultFilters, FilterSettings, renderFiltered } from '../mirror/ImageFilters';
@@ -15,7 +16,9 @@ struct Index {
   @State running: boolean = false;
   @State frozen: boolean = false;
   @State hasFrame: boolean = false;
-  @State statusText: string = '先与另一个应用组成分屏，再开始镜像。';
+  @State sourceMode: string = 'screen';
+  @State useFrontCamera: boolean = false;
+  @State statusText: string = '先选择图像来源，再开始。';
   @State sideText: string = '未分屏';
   @State useGray: boolean = true;
   @State useInvert: boolean = false;
@@ -30,8 +33,10 @@ struct Index {
   private pageVisible: boolean = true;
   private filterDirty: boolean = false;
   private frameSink: FrameSink = new FrameSink();
+  private camera: CameraCapture = new CameraCapture();
 
   aboutToAppear(): void {
+    this.camera.setMinInterval(FRAME_INTERVAL_MS);
     this.refreshPaneStatus();
     const win = currentWindow();
     if (win !== null) {
@@ -45,7 +50,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
-    this.stopMirror();
+    this.stopCapture();
     this.releaseSource();
     const win = currentWindow();
     if (win !== null) {
@@ -56,7 +61,7 @@ struct Index {
 
   onPageShow(): void {
     this.pageVisible = true;
-    if (this.running) {
+    if (this.running && this.sourceMode === 'screen') {
       this.scheduleNext(40);
     }
   }
@@ -89,7 +94,25 @@ struct Index {
     }
   }
 
+  private isCamera(): boolean {
+    return this.sourceMode === 'camera';
+  }
+
+  private runningStatusText(): string {
+    if (this.isCamera()) {
+      return this.useFrontCamera ? '正在使用前置相机' : '正在使用后置相机';
+    }
+    return '正在镜像另一侧画面';
+  }
+
   private refreshPaneStatus(): void {
+    if (this.isCamera()) {
+      this.setSide(this.useFrontCamera ? '前置相机' : '后置相机');
+      if (!this.running) {
+        this.setStatus('选择前置或后置相机后开始。');
+      }
+      return;
+    }
     const win = currentWindow();
     if (win === null) {
       this.setSide('窗口未就绪');
@@ -102,36 +125,83 @@ struct Index {
     }
   }
 
-  private async ensurePermission(): Promise<boolean> {
+  private async ensurePermissions(): Promise<boolean> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const manager = abilityAccessCtrl.createAtManager();
-    const permissions: Array<Permissions> = ['ohos.permission.CUSTOM_SCREEN_CAPTURE'];
+    const permissions: Array<Permissions> = this.isCamera() ?
+      ['ohos.permission.CAMERA'] :
+      ['ohos.permission.CUSTOM_SCREEN_CAPTURE'];
     const result = await manager.requestPermissionsFromUser(context, permissions);
     return result.authResults.length > 0 && result.authResults[0] === 0;
   }
 
-  private async startMirror(): Promise<void> {
+  private async switchSource(mode: string): Promise<void> {
+    if (this.sourceMode === mode) {
+      return;
+    }
+    const wasRunning = this.running;
+    if (wasRunning) {
+      await this.stopCapture();
+    }
+    this.sourceMode = mode;
+    this.refreshPaneStatus();
+    if (wasRunning) {
+      await this.startCapture();
+    }
+  }
+
+  private async toggleCameraFacing(): Promise<void> {
+    this.useFrontCamera = !this.useFrontCamera;
+    this.setSide(this.useFrontCamera ? '前置相机' : '后置相机');
+    if (this.running && this.isCamera()) {
+      await this.stopCapture();
+      await this.startCapture();
+    }
+  }
+
+  private async startCapture(): Promise<void> {
     try {
-      const granted = await this.ensurePermission();
+      const granted = await this.ensurePermissions();
       if (!granted) {
-        this.setStatus('需要允许获取屏幕图像后才能镜像。');
+        this.setStatus(this.isCamera() ? '需要允许使用相机。' : '需要允许获取屏幕图像后才能镜像。');
         return;
       }
     } catch (err) {
-      this.setStatus(`申请截屏权限失败：${describeError(err as Object)}`);
+      this.setStatus(`申请权限失败：${describeError(err as Object)}`);
       return;
     }
-    this.running = true;
+
     this.frozen = false;
-    this.setStatus('正在镜像另一侧画面');
+    if (this.isCamera()) {
+      try {
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        this.camera.useFront = this.useFrontCamera;
+        this.camera.onFrame = (pixelMap: image.PixelMap) => {
+          this.onCameraFrame(pixelMap);
+        };
+        await this.camera.start(context);
+        this.running = true;
+        this.setSide(this.useFrontCamera ? '前置相机' : '后置相机');
+        this.setStatus(this.runningStatusText());
+      } catch (err) {
+        await this.camera.stop();
+        this.running = false;
+        this.setStatus(`打开相机失败：${describeError(err as Object)}`);
+      }
+      return;
+    }
+
+    this.running = true;
+    this.setStatus(this.runningStatusText());
     this.scheduleNext(0);
   }
 
-  private stopMirror(): void {
+  private async stopCapture(): Promise<void> {
     this.running = false;
     this.clearTimer();
+    await this.camera.stop();
     if (this.hasFrame) {
-      this.setStatus('已停止镜像');
+      this.setStatus('已停止');
     }
   }
 
@@ -144,7 +214,7 @@ struct Index {
 
   private scheduleNext(delay: number): void {
     this.clearTimer();
-    if (!this.running || !this.pageVisible) {
+    if (!this.running || !this.pageVisible || this.isCamera()) {
       return;
     }
     this.timerId = setTimeout(() => {
@@ -153,14 +223,14 @@ struct Index {
   }
 
   private async tick(): Promise<void> {
-    if (!this.running || !this.pageVisible || this.busy) {
+    if (!this.running || !this.pageVisible || this.busy || this.isCamera()) {
       this.scheduleNext(FRAME_INTERVAL_MS);
       return;
     }
     this.busy = true;
     try {
       if (!this.frozen) {
-        await this.captureFrame();
+        await this.captureScreenFrame();
       }
     } catch (err) {
       const text = describeError(err as Object);
@@ -176,7 +246,30 @@ struct Index {
     }
   }
 
-  private async captureFrame(): Promise<void> {
+  private onCameraFrame(pixelMap: image.PixelMap): void {
+    if (!this.running || !this.pageVisible || this.frozen || this.busy) {
+      pixelMap.release();
+      return;
+    }
+    this.busy = true;
+    const previous = this.sourceMap;
+    this.sourceMap = pixelMap;
+    if (previous !== null) {
+      previous.release();
+    }
+    this.applyFilters().then(() => {
+      this.busy = false;
+      if (this.filterDirty) {
+        this.filterDirty = false;
+        this.reprocess();
+      }
+    }).catch((err: Object) => {
+      this.busy = false;
+      hilog.error(DOMAIN, 'Camera', 'filter failed: %{public}s', describeError(err));
+    });
+  }
+
+  private async captureScreenFrame(): Promise<void> {
     const win = currentWindow();
     if (win === null) {
       this.setStatus('窗口未就绪');
@@ -267,16 +360,47 @@ struct Index {
 
       Column() {
         Row({ space: 8 }) {
-          Button(this.running ? '停止' : '开始镜像')
+          Button('分屏')
+            .layoutWeight(1)
+            .height(32)
+            .fontSize(13)
+            .backgroundColor(this.sourceMode === 'screen' ? '#2F6FDB' : '#24384E')
+            .onClick(() => {
+              this.switchSource('screen');
+            })
+          Button('相机')
+            .layoutWeight(1)
+            .height(32)
+            .fontSize(13)
+            .backgroundColor(this.sourceMode === 'camera' ? '#2F6FDB' : '#24384E')
+            .onClick(() => {
+              this.switchSource('camera');
+            })
+          if (this.sourceMode === 'camera') {
+            Button(this.useFrontCamera ? '前置' : '后置')
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(13)
+              .backgroundColor('#24384E')
+              .onClick(() => {
+                this.toggleCameraFacing();
+              })
+          }
+        }
+        .width('100%')
+        .margin({ bottom: 8 })
+
+        Row({ space: 8 }) {
+          Button(this.running ? '停止' : '开始')
             .layoutWeight(1)
             .height(36)
             .fontSize(14)
             .backgroundColor(this.running ? '#8C3A3A' : '#2F6FDB')
             .onClick(() => {
               if (this.running) {
-                this.stopMirror();
+                this.stopCapture();
               } else {
-                this.startMirror();
+                this.startCapture();
               }
             })
           Button(this.frozen ? '继续' : '定格')
@@ -287,7 +411,7 @@ struct Index {
             .backgroundColor('#24384E')
             .onClick(() => {
               this.frozen = !this.frozen;
-              this.setStatus(this.frozen ? '画面已定格，可继续调整显示效果' : '正在镜像另一侧画面');
+              this.setStatus(this.frozen ? '画面已定格，可继续调整显示效果' : this.runningStatusText());
             })
         }
         .width('100%')
