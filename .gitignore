@@ -1,0 +1,12 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+**/oh_modules
+**/.preview
+**/BuildProfile.ets
+.cxx
+*.hap
+*.app

@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "分屏对照入口模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "镜像另一侧分屏内容并做显示增强"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "分屏对照"
+    },
+    {
+      "name": "screen_capture_reason",
+      "value": "用于截取屏幕，把另一侧应用的画面显示在本侧并做图像增强"
+    }
+  ]
+}
