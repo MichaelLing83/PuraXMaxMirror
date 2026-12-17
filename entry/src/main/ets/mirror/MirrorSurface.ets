@@ -8,6 +8,8 @@ import { FrameSink } from './FrameSink';
 @Component
 export struct MirrorSurface {
   sink: FrameSink = new FrameSink();
+  // When true, scale to fill the view (may crop); otherwise letterbox.
+  @Prop @Watch('onCoverChange') cover: boolean = false;
   @State private waiting: boolean = true;
   private renderSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.renderSettings);
@@ -15,6 +17,12 @@ export struct MirrorSurface {
   private viewH: number = 0;
   private lastMap: image.PixelMap | null = null;
   private ready: boolean = false;
+
+  onCoverChange(): void {
+    if (this.lastMap !== null) {
+      this.paint(this.lastMap);
+    }
+  }
 
   aboutToAppear(): void {
     this.sink.handler = (pixelMap: image.PixelMap) => {
@@ -44,7 +52,9 @@ export struct MirrorSurface {
     if (srcW <= 0 || srcH <= 0) {
       return;
     }
-    const scale = Math.min(this.viewW / srcW, this.viewH / srcH);
+    const scale = this.cover ?
+      Math.max(this.viewW / srcW, this.viewH / srcH) :
+      Math.min(this.viewW / srcW, this.viewH / srcH);
     const drawW = srcW * scale;
     const drawH = srcH * scale;
     const dx = (this.viewW - drawW) / 2;

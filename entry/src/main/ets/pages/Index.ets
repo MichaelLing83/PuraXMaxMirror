@@ -26,6 +26,7 @@ struct Index {
   @State useSharpen: boolean = true;
   @State contrastLevel: number = 1.4;
   @State sharpenLevel: number = 0.8;
+  @State controlsVisible: boolean = true;
 
   private timerId: number = -1;
   private busy: boolean = false;
@@ -181,28 +182,39 @@ struct Index {
         };
         await this.camera.start(context);
         this.running = true;
+        this.controlsVisible = false;
         this.setSide(this.useFrontCamera ? '前置相机' : '后置相机');
         this.setStatus(this.runningStatusText());
       } catch (err) {
         await this.camera.stop();
         this.running = false;
+        this.controlsVisible = true;
         this.setStatus(`打开相机失败：${describeError(err as Object)}`);
       }
       return;
     }
 
     this.running = true;
+    this.controlsVisible = false;
     this.setStatus(this.runningStatusText());
     this.scheduleNext(0);
   }
 
   private async stopCapture(): Promise<void> {
     this.running = false;
+    this.controlsVisible = true;
     this.clearTimer();
     await this.camera.stop();
     if (this.hasFrame) {
       this.setStatus('已停止');
     }
+  }
+
+  private toggleControls(): void {
+    if (!this.running && !this.hasFrame) {
+      return;
+    }
+    this.controlsVisible = !this.controlsVisible;
   }
 
   private clearTimer(): void {
@@ -335,188 +347,226 @@ struct Index {
 
   build() {
     Column() {
-      Row() {
-        Text('分屏对照')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#F4F7FB')
-        Blank()
-        Text(this.sideText)
-          .fontSize(13)
-          .fontColor('#9EC0E6')
+      if (this.controlsVisible) {
+        Row() {
+          Text('分屏对照')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#F4F7FB')
+          Blank()
+          Text(this.sideText)
+            .fontSize(13)
+            .fontColor('#9EC0E6')
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+
+        Text(this.statusText)
+          .fontSize(12)
+          .fontColor('#C5D4E6')
+          .width('100%')
+          .padding({ left: 12, right: 12, bottom: 6 })
       }
+
+      Stack() {
+        MirrorSurface({ sink: this.frameSink, cover: !this.controlsVisible })
+          .width('100%')
+          .height('100%')
+
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000000')
+          .onClick(() => {
+            this.toggleControls();
+          })
+
+        if (!this.controlsVisible) {
+          Text('点按画面显示控制')
+            .fontSize(12)
+            .fontColor('#D5E2F0')
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor('#88000000')
+            .borderRadius(14)
+            .margin({ bottom: 16 })
+            .hitTestBehavior(HitTestMode.None)
+            .align(Alignment.Bottom)
+        }
+      }
+      .layoutWeight(1)
       .width('100%')
-      .padding({ left: 12, right: 12, top: 10, bottom: 6 })
 
-      Text(this.statusText)
-        .fontSize(12)
-        .fontColor('#C5D4E6')
-        .width('100%')
-        .padding({ left: 12, right: 12, bottom: 6 })
-
-      MirrorSurface({ sink: this.frameSink })
-        .layoutWeight(1)
-        .width('100%')
-
-      Column() {
-        Row({ space: 8 }) {
-          Button('分屏')
-            .layoutWeight(1)
-            .height(32)
-            .fontSize(13)
-            .backgroundColor(this.sourceMode === 'screen' ? '#2F6FDB' : '#24384E')
-            .onClick(() => {
-              this.switchSource('screen');
-            })
-          Button('相机')
-            .layoutWeight(1)
-            .height(32)
-            .fontSize(13)
-            .backgroundColor(this.sourceMode === 'camera' ? '#2F6FDB' : '#24384E')
-            .onClick(() => {
-              this.switchSource('camera');
-            })
-          if (this.sourceMode === 'camera') {
-            Button(this.useFrontCamera ? '前置' : '后置')
+      if (this.controlsVisible) {
+        Column() {
+          Row({ space: 8 }) {
+            Button('分屏')
               .layoutWeight(1)
               .height(32)
               .fontSize(13)
+              .backgroundColor(this.sourceMode === 'screen' ? '#2F6FDB' : '#24384E')
+              .onClick(() => {
+                this.switchSource('screen');
+              })
+            Button('相机')
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(13)
+              .backgroundColor(this.sourceMode === 'camera' ? '#2F6FDB' : '#24384E')
+              .onClick(() => {
+                this.switchSource('camera');
+              })
+            if (this.sourceMode === 'camera') {
+              Button(this.useFrontCamera ? '前置' : '后置')
+                .layoutWeight(1)
+                .height(32)
+                .fontSize(13)
+                .backgroundColor('#24384E')
+                .onClick(() => {
+                  this.toggleCameraFacing();
+                })
+            }
+          }
+          .width('100%')
+          .margin({ bottom: 8 })
+
+          Row({ space: 8 }) {
+            Button(this.running ? '停止' : '开始')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(14)
+              .backgroundColor(this.running ? '#8C3A3A' : '#2F6FDB')
+              .onClick(() => {
+                if (this.running) {
+                  this.stopCapture();
+                } else {
+                  this.startCapture();
+                }
+              })
+            Button(this.frozen ? '继续' : '定格')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(14)
+              .enabled(this.running || this.hasFrame)
               .backgroundColor('#24384E')
               .onClick(() => {
-                this.toggleCameraFacing();
+                this.frozen = !this.frozen;
+                this.setStatus(this.frozen ? '画面已定格，可继续调整显示效果' : this.runningStatusText());
+              })
+            if (this.running || this.hasFrame) {
+              Button('全屏')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(14)
+                .backgroundColor('#24384E')
+                .onClick(() => {
+                  this.controlsVisible = false;
+                })
+            }
+          }
+          .width('100%')
+
+          Flex({ wrap: FlexWrap.Wrap }) {
+            Button('灰度')
+              .height(32)
+              .fontSize(13)
+              .margin({ right: 8, bottom: 6 })
+              .backgroundColor(this.useGray ? '#2F6FDB' : '#24384E')
+              .fontColor('#F4F7FB')
+              .onClick(() => {
+                this.useGray = !this.useGray;
+                this.reprocess();
+              })
+            Button('反色')
+              .height(32)
+              .fontSize(13)
+              .margin({ right: 8, bottom: 6 })
+              .backgroundColor(this.useInvert ? '#2F6FDB' : '#24384E')
+              .fontColor('#F4F7FB')
+              .onClick(() => {
+                this.useInvert = !this.useInvert;
+                this.reprocess();
+              })
+            Button('锐化')
+              .height(32)
+              .fontSize(13)
+              .margin({ right: 8, bottom: 6 })
+              .backgroundColor(this.useSharpen ? '#2F6FDB' : '#24384E')
+              .fontColor('#F4F7FB')
+              .onClick(() => {
+                this.useSharpen = !this.useSharpen;
+                this.reprocess();
+              })
+            Button('边缘')
+              .height(32)
+              .fontSize(13)
+              .margin({ right: 8, bottom: 6 })
+              .backgroundColor(this.useEdge ? '#2F6FDB' : '#24384E')
+              .fontColor('#F4F7FB')
+              .onClick(() => {
+                this.useEdge = !this.useEdge;
+                this.reprocess();
               })
           }
-        }
-        .width('100%')
-        .margin({ bottom: 8 })
+          .width('100%')
+          .margin({ top: 8 })
 
-        Row({ space: 8 }) {
-          Button(this.running ? '停止' : '开始')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(14)
-            .backgroundColor(this.running ? '#8C3A3A' : '#2F6FDB')
-            .onClick(() => {
-              if (this.running) {
-                this.stopCapture();
-              } else {
-                this.startCapture();
-              }
+          Row() {
+            Text('对比度')
+              .fontSize(12)
+              .fontColor('#D5E2F0')
+              .width(52)
+            Slider({
+              value: this.contrastLevel,
+              min: 1,
+              max: 2.6,
+              step: 0.1,
+              style: SliderStyle.InSet
             })
-          Button(this.frozen ? '继续' : '定格')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(14)
-            .enabled(this.running || this.hasFrame)
-            .backgroundColor('#24384E')
-            .onClick(() => {
-              this.frozen = !this.frozen;
-              this.setStatus(this.frozen ? '画面已定格，可继续调整显示效果' : this.runningStatusText());
-            })
-        }
-        .width('100%')
+              .layoutWeight(1)
+              .onChange((value: number, mode: SliderChangeMode) => {
+                this.contrastLevel = value;
+                if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                  this.reprocess();
+                }
+              })
+            Text(this.contrastLevel.toFixed(1))
+              .fontSize(12)
+              .fontColor('#9EC0E6')
+              .width(32)
+          }
+          .width('100%')
+          .margin({ top: 4 })
 
-        Flex({ wrap: FlexWrap.Wrap }) {
-          Button('灰度')
-            .height(32)
-            .fontSize(13)
-            .margin({ right: 8, bottom: 6 })
-            .backgroundColor(this.useGray ? '#2F6FDB' : '#24384E')
-            .fontColor('#F4F7FB')
-            .onClick(() => {
-              this.useGray = !this.useGray;
-              this.reprocess();
+          Row() {
+            Text('锐化')
+              .fontSize(12)
+              .fontColor('#D5E2F0')
+              .width(52)
+            Slider({
+              value: this.sharpenLevel,
+              min: 0.2,
+              max: 2,
+              step: 0.1,
+              style: SliderStyle.InSet
             })
-          Button('反色')
-            .height(32)
-            .fontSize(13)
-            .margin({ right: 8, bottom: 6 })
-            .backgroundColor(this.useInvert ? '#2F6FDB' : '#24384E')
-            .fontColor('#F4F7FB')
-            .onClick(() => {
-              this.useInvert = !this.useInvert;
-              this.reprocess();
-            })
-          Button('锐化')
-            .height(32)
-            .fontSize(13)
-            .margin({ right: 8, bottom: 6 })
-            .backgroundColor(this.useSharpen ? '#2F6FDB' : '#24384E')
-            .fontColor('#F4F7FB')
-            .onClick(() => {
-              this.useSharpen = !this.useSharpen;
-              this.reprocess();
-            })
-          Button('边缘')
-            .height(32)
-            .fontSize(13)
-            .margin({ right: 8, bottom: 6 })
-            .backgroundColor(this.useEdge ? '#2F6FDB' : '#24384E')
-            .fontColor('#F4F7FB')
-            .onClick(() => {
-              this.useEdge = !this.useEdge;
-              this.reprocess();
-            })
+              .layoutWeight(1)
+              .onChange((value: number, mode: SliderChangeMode) => {
+                this.sharpenLevel = value;
+                if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                  this.reprocess();
+                }
+              })
+            Text(this.sharpenLevel.toFixed(1))
+              .fontSize(12)
+              .fontColor('#9EC0E6')
+              .width(32)
+          }
+          .width('100%')
         }
         .width('100%')
-        .margin({ top: 8 })
-
-        Row() {
-          Text('对比度')
-            .fontSize(12)
-            .fontColor('#D5E2F0')
-            .width(52)
-          Slider({
-            value: this.contrastLevel,
-            min: 1,
-            max: 2.6,
-            step: 0.1,
-            style: SliderStyle.InSet
-          })
-            .layoutWeight(1)
-            .onChange((value: number, mode: SliderChangeMode) => {
-              this.contrastLevel = value;
-              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-                this.reprocess();
-              }
-            })
-          Text(this.contrastLevel.toFixed(1))
-            .fontSize(12)
-            .fontColor('#9EC0E6')
-            .width(32)
-        }
-        .width('100%')
-        .margin({ top: 4 })
-
-        Row() {
-          Text('锐化')
-            .fontSize(12)
-            .fontColor('#D5E2F0')
-            .width(52)
-          Slider({
-            value: this.sharpenLevel,
-            min: 0.2,
-            max: 2,
-            step: 0.1,
-            style: SliderStyle.InSet
-          })
-            .layoutWeight(1)
-            .onChange((value: number, mode: SliderChangeMode) => {
-              this.sharpenLevel = value;
-              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-                this.reprocess();
-              }
-            })
-          Text(this.sharpenLevel.toFixed(1))
-            .fontSize(12)
-            .fontColor('#9EC0E6')
-            .width(32)
-        }
-        .width('100%')
+        .padding(10)
+        .backgroundColor('#132333')
       }
-      .width('100%')
-      .padding(10)
-      .backgroundColor('#132333')
     }
     .width('100%')
     .height('100%')
